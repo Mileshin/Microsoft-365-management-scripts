@@ -54,6 +54,10 @@ $env:M365_WORKER_JOB_TITLE = 'Employee'
 
 The previous Azure AD Connect synchronization export was intentionally excluded: such exports are environment-specific and can disclose internal connector identifiers and directory topology. Export a fresh configuration from the target environment when needed.
 
+## License
+
+This project is available under the [MIT License](LICENSE).
+
 ## Operational notes
 
 - Run destructive scripts with `-WhatIf` first, for example: `./deleteaduser.ps1 -WhatIf`.
