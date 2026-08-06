@@ -1,0 +1,10 @@
+# Credentials and organization-specific settings must stay outside the repository.
+.env
+.env.*
+*.secret.ps1
+*.secrets.psd1
+config/private/
+
+# Local output
+logs/
+test.txt
