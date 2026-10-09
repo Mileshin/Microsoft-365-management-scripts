@@ -43,9 +43,10 @@ $cn = new-object system.data.sqlclient.sqlconnection
 $cn.ConnectionString = $connectionString
 $cn.Open()
 
-$cn_remove = new-object system.data.sqlclient.sqlconnection
-$cn_remove.ConnectionString = $connectionString
-$cn_remove.Open()
+# Separate connection for DELETE while the SELECT DataReader is open (MARS is not enabled by default).
+$cnUpdate = New-Object System.Data.SqlClient.SqlConnection
+$cnUpdate.ConnectionString = $connectionString
+$cnUpdate.Open()
 
 $cmd = New-Object System.Data.SqlClient.SqlCommand
 $cmd.CommandText = $sql
@@ -69,25 +70,33 @@ while ($dr.Read()) {
 		# Deleting user
 		
 		write-host "Deleting user account..." $sAMAccountName
-		
-		# Delete Active Directory User Account
-		$aduser | Remove-ADUser -Confirm:$false
+
+		try {
+			$aduser | Remove-ADUser -Confirm:$false
+		} catch {
+			Write-Error "Failed to delete AD user '$sAMAccountName': $_"
+			continue
+		}
 
 		$cmd2 = New-Object System.Data.SqlClient.SqlCommand
 		$cmd2.CommandText = @"
 DELETE $sourceTable 
 WHERE PRID = @PRID
 "@
-		$cmd2.Connection = $cn_remove
+		$cmd2.Connection = $cnUpdate
 
-		$param = $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PRID", [System.Data.SqlDbType]::VarChar)))
-		$param.Value = $sAMAccountName
+		$paramPrid = $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PRID", [System.Data.SqlDbType]::VarChar, 50)))
+		$paramPrid.Value = [string]$sAMAccountName
 
 		try {
-			$cmd2.ExecuteNonQuery()
-			write-host "Record for user " $sAMAccountName " was deleted"
+			$rows = $cmd2.ExecuteNonQuery()
+			if ($rows -eq 0) {
+				Write-Warning "SQL DELETE matched 0 rows for PRID='$sAMAccountName'. Check PRID type/whitespace in $sourceTable."
+			} else {
+				Write-Host "Record for user $sAMAccountName was deleted"
+			}
 		} catch {
-			Write-Error "SQL query execution error: $_"
+			Write-Error "SQL DELETE failed for PRID='$sAMAccountName': $_"
 		} finally {
 			$cmd2.Dispose()
 		}
@@ -95,6 +104,6 @@ WHERE PRID = @PRID
 }
 $dr.Close()
 $cn.Close()
-$cn_remove.Close()
+$cnUpdate.Close()
 
 Stop-Transcript

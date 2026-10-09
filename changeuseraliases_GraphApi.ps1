@@ -38,6 +38,10 @@ $cn = new-object system.data.sqlclient.sqlconnection
 $cn.ConnectionString = $connectionString
 $cn.Open()
 
+$cnUpdate = New-Object System.Data.SqlClient.SqlConnection
+$cnUpdate.ConnectionString = $connectionString
+$cnUpdate.Open()
+
 # Read users for database
 $cmd = New-Object System.Data.SqlClient.SqlCommand
 $cmd.CommandText = $sql
@@ -79,17 +83,28 @@ while ($dr.Read()) {
             # Update the status in the database to reflect that the alias was changed
 			$cmd2 = New-Object System.Data.SqlClient.SqlCommand
 			$cmd2.CommandText = "UPDATE $sourceTable SET CustomAttribute13 = @AliasChanged WHERE PRID = @PRID"
-            $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@AliasChanged", [System.Data.SqlDbType]::VarChar, 50))).Value = 'AliasChanged'
-            $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PRID", [System.Data.SqlDbType]::Int))).Value = $sAMAccountName
-			$cmd2.connection = $cn
-			$cmd2.ExecuteNonQuery()
+            $cmd2.Connection = $cnUpdate
+            $null = $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@AliasChanged", [System.Data.SqlDbType]::VarChar, 50))).Value = 'AliasChanged'
+            $paramPrid = $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PRID", [System.Data.SqlDbType]::VarChar, 50)))
+            $paramPrid.Value = [string]$sAMAccountName
+			try {
+				$rows = $cmd2.ExecuteNonQuery()
+				if ($rows -eq 0) {
+					Write-Warning "SQL UPDATE matched 0 rows for PRID='$sAMAccountName'."
+				}
+			} catch {
+				Write-Error "SQL UPDATE failed for PRID='$sAMAccountName': $_"
+			} finally {
+				$cmd2.Dispose()
+			}
         }
     } catch {
         # Log error when user is not found in Office 365
         Write-Host "Error: User with UPN $Sam does not exist in Office 365"
     }
 }
-$cn.Close()
 $dr.Close()
+$cn.Close()
+$cnUpdate.Close()
 
 Stop-Transcript

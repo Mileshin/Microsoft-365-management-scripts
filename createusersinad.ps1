@@ -39,6 +39,11 @@ $cn = new-object system.data.sqlclient.sqlconnection
 $cn.ConnectionString = $connectionString
 $cn.Open()
 
+# Separate connection for UPDATE while the SELECT DataReader is open (MARS is not enabled by default).
+$cnUpdate = New-Object System.Data.SqlClient.SqlConnection
+$cnUpdate.ConnectionString = $connectionString
+$cnUpdate.Open()
+
 # Read users for database
 $cmd = New-Object System.Data.SqlClient.SqlCommand
 $cmd.CommandText = $sql
@@ -58,6 +63,7 @@ while ($dr.Read()) {
 	# Get user from user list
 	$aduser = $adusers | Where-Object { $_.Name -eq $sAMAccountName }
 	#write-host "Check user account..." $sAMAccountName
+    $syncSql = $false
     if (!$aduser) {
 		# Get value password column (converted to secure string for New-ADUser Cmdlet)
 		$password = ConvertTo-SecureString -AsPlainText $dr.GetValue($PasswordOrdinal) -Force
@@ -75,22 +81,39 @@ while ($dr.Read()) {
             }
         }
 
+		try {
+			New-ADUser -sAMAccountName $sAMAccountName -Name $sAMAccountName -Path $path -otherAttributes $otherAttributes -Enable $true -AccountPassword $password
+			$syncSql = $true
+		} catch {
+			Write-Error "Failed to create AD user '$sAMAccountName': $_"
+		}
+    } else {
+		Write-Host "User already exists in AD, syncing SQL flags..." $sAMAccountName
+		$syncSql = $true
+    }
 
-		# Create Active Directory User Account
-		New-ADUser -sAMAccountName $sAMAccountName -Name $sAMAccountName -Path $path -otherAttributes $otherAttributes -Enable $true -AccountPassword $password 
-
-		# Set that user ExistInAd to database
+	if ($syncSql) {
         $cmd2 = New-Object System.Data.SqlClient.SqlCommand
         $cmd2.CommandText = "UPDATE $sourceTable SET CustomAttribute10=@ExistInAd, CustomAttribute12=@PWDNOSEND WHERE PRID = @PRID"
-        $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@ExistInAd", "ExistInAd")))
-        $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PWDNOSEND", "PWDNOSEND")))
-        $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PRID", $sAMAccountName)))
-        $cmd2.connection = $cn
-        $cmd2.ExecuteNonQuery()
-
-    } 
+        $cmd2.Connection = $cnUpdate
+        $null = $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@ExistInAd", [System.Data.SqlDbType]::VarChar, 50))).Value = 'ExistInAd'
+        $null = $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PWDNOSEND", [System.Data.SqlDbType]::VarChar, 50))).Value = 'PWDNOSEND'
+        $paramPrid = $cmd2.Parameters.Add((New-Object Data.SqlClient.SqlParameter("@PRID", [System.Data.SqlDbType]::VarChar, 50)))
+        $paramPrid.Value = [string]$sAMAccountName
+		try {
+			$rows = $cmd2.ExecuteNonQuery()
+			if ($rows -eq 0) {
+				Write-Warning "SQL UPDATE matched 0 rows for PRID='$sAMAccountName'. Check PRID type/whitespace in $sourceTable."
+			}
+		} catch {
+			Write-Error "SQL UPDATE failed for PRID='$sAMAccountName': $_"
+		} finally {
+			$cmd2.Dispose()
+		}
+    }
 }
 $dr.Close()
 $cn.Close()
+$cnUpdate.Close()
 
 #Stop-Transcript
