@@ -31,6 +31,14 @@ $env:M365_WORKER_JOB_TITLE = 'Employee'
 
 `M365_SQL_SOURCE_TABLE` is inserted into SQL statements, so set it only to a trusted, administrator-controlled table name.
 
+Optional settings for `achangeo365pwd.py` (the host key must already be in `known_hosts`):
+
+```powershell
+$env:M365_REMOTE_HOST = 'windows-host.example.com'
+$env:M365_REMOTE_USERNAME = '<ssh-user>'
+$env:M365_REMOTE_PASSWORD_SCRIPT = 'C:\taskscheduller\changepasswords.ps1'
+```
+
 Optional settings:
 
 ```powershell
@@ -62,6 +70,10 @@ If other jobs write to the same table (for example a scheduled job that sets ali
 | Script | Purpose |
 | --- | --- |
 | `Connect-ToGraph.ps1` | Authenticates to Microsoft Graph using an app registration. |
+| `createusersinad.ps1` | Creates missing Active Directory users from a SQL source. |
+| `deleteaduser.ps1` | Deletes AD users and their source records; supports `-WhatIf` and prompts for confirmation. |
+| `changeuseraliases_GraphApi.ps1` | Updates AD proxy addresses, UPNs, and Microsoft 365 UPNs from a SQL source. |
+| `changepasswords.ps1` | Updates a Microsoft 365 user's password through Graph. Prints only `Success` or `Error: <reason>`, logs details to a file, and checks account ownership when the SQL source is configured. For users synchronized from on-premises AD, reset the password in AD instead. |
 | `createusersinad.ps1` | Creates missing Active Directory users from a SQL source and sets the `ExistInAd` flag. Looks users up in the whole domain, finishes half-created accounts, and does not flag foreign or older accounts that happen to share the `sAMAccountName`. |
 | `deleteaduser.ps1` | Deletes AD users and their source records; supports `-WhatIf` and prompts for confirmation. Deletes only exact `sAMAccountName` matches inside the managed OU, refuses to run if AD is not readable, and deletes nothing when more than 100 removals are planned unless you pass `-ConfirmDeleteCount <total>`. |
 | `changeuseraliases_GraphApi.ps1` | Updates AD proxy addresses, UPNs, and Microsoft 365 UPNs from a SQL source. Validates aliases, checks that the alias is free in AD and in the cloud (users, secondary addresses, groups), and sets `AliasChanged` only when the alias in the source did not change during the run. Needs `Microsoft.Graph.Groups` for the group check (skipped with a warning if missing). |
@@ -69,7 +81,7 @@ If other jobs write to the same table (for example a scheduled job that sets ali
 | `setlicense_GraphApi.ps1` | Assigns Microsoft 365 licenses to unlicensed member users. Configure the SKU IDs and location for your tenant. |
 | `enable_sshd.ps1` | Installs and enables the Windows OpenSSH Server. |
 | `logcleaner.ps1` | Removes old task logs. |
-| `achangeo365pwd.py` | Runs the password script remotely over SSH, using a known-hosts check. |
+| `achangeo365pwd.py` | Runs the password script remotely over SSH, using a known-hosts check. Arguments are validated and passed through `-EncodedCommand`, so they cannot inject commands. |
 
 The previous Azure AD Connect synchronization export was intentionally excluded: such exports are environment-specific and can disclose internal connector identifiers and directory topology. Export a fresh configuration from the target environment when needed.
 
