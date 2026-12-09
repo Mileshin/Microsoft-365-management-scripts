@@ -31,6 +31,25 @@ $env:M365_WORKER_JOB_TITLE = 'Employee'
 
 `M365_SQL_SOURCE_TABLE` is inserted into SQL statements, so set it only to a trusted, administrator-controlled table name.
 
+Optional settings:
+
+```powershell
+# changeuseraliases_GraphApi.ps1: PRIDs that must never get an alias (digits and commas only)
+$env:M365_EXCLUDED_PRIDS = '153276,159126'
+```
+
+## Source table
+
+The scripts expect a table with these columns: `PRID` (character, the AD `sAMAccountName`), `FirstName`, `SecondName`, `LastName`, `Title`, `WindowsLiveID`, `DateAdd`, and `CustomAttribute3` (`REMOVED` marks a deleted person), `CustomAttribute9` (requested alias), `CustomAttribute10` (`ExistInAd`: account created), `CustomAttribute11` (initial password), `CustomAttribute12` (`PWDNOSEND` / `PWDSEND`), `CustomAttribute13` (`AliasChanged`: alias applied).
+
+Keep `PRID` a character column and always compare it with a character value (`'123'`, not `123`): a numeric literal forces an implicit conversion, the query scans the whole table, and concurrent writers can deadlock. Add an index on `PRID`:
+
+```sql
+CREATE INDEX IX_Source_PRID ON dbo.IdentitySource (PRID);
+```
+
+If other jobs write to the same table (for example a scheduled job that sets aliases), commit after every small batch there: a long transaction keeps row locks for minutes and blocks these scripts. The scripts read their rows into memory before writing and retry a write once SQL Server picks it as a deadlock victim (error 1205), but they cannot fix a long-running writer.
+
 ## Prerequisites
 
 - PowerShell 7 or Windows PowerShell with the ActiveDirectory module where applicable.
@@ -43,9 +62,9 @@ $env:M365_WORKER_JOB_TITLE = 'Employee'
 | Script | Purpose |
 | --- | --- |
 | `Connect-ToGraph.ps1` | Authenticates to Microsoft Graph using an app registration. |
-| `createusersinad.ps1` | Creates missing Active Directory users from a SQL source. |
-| `deleteaduser.ps1` | Deletes AD users and their source records; supports `-WhatIf` and prompts for confirmation. |
-| `changeuseraliases_GraphApi.ps1` | Updates AD proxy addresses, UPNs, and Microsoft 365 UPNs from a SQL source. |
+| `createusersinad.ps1` | Creates missing Active Directory users from a SQL source and sets the `ExistInAd` flag. Looks users up in the whole domain, finishes half-created accounts, and does not flag foreign or older accounts that happen to share the `sAMAccountName`. |
+| `deleteaduser.ps1` | Deletes AD users and their source records; supports `-WhatIf` and prompts for confirmation. Deletes only exact `sAMAccountName` matches inside the managed OU, refuses to run if AD is not readable, and deletes nothing when more than 100 removals are planned unless you pass `-ConfirmDeleteCount <total>`. |
+| `changeuseraliases_GraphApi.ps1` | Updates AD proxy addresses, UPNs, and Microsoft 365 UPNs from a SQL source. Validates aliases, checks that the alias is free in AD and in the cloud (users, secondary addresses, groups), and sets `AliasChanged` only when the alias in the source did not change during the run. Needs `Microsoft.Graph.Groups` for the group check (skipped with a warning if missing). |
 | `changepasswords.ps1` | Updates a Microsoft 365 user's password. Avoid passing passwords on a command line in production. |
 | `setlicense_GraphApi.ps1` | Assigns Microsoft 365 licenses to unlicensed member users. Configure the SKU IDs and location for your tenant. |
 | `enable_sshd.ps1` | Installs and enables the Windows OpenSSH Server. |
