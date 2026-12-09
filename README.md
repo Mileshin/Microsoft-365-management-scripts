@@ -47,7 +47,7 @@ $env:M365_WORKER_JOB_TITLE = 'Employee'
 | `deleteaduser.ps1` | Deletes AD users and their source records; supports `-WhatIf` and prompts for confirmation. |
 | `changeuseraliases_GraphApi.ps1` | Updates AD proxy addresses, UPNs, and Microsoft 365 UPNs from a SQL source. |
 | `changepasswords.ps1` | Updates a Microsoft 365 user's password. Avoid passing passwords on a command line in production. |
-| `setlicense_GraphApi.ps1` | Assigns Microsoft 365 licenses to unlicensed member users. Configure the SKU IDs and location for your tenant. |
+| `setlicense_GraphApi.ps1` | Assigns Microsoft 365 licenses to unlicensed member users, skips service accounts, and retries while a new usage location propagates. Configure the SKU IDs and location for your tenant. |
 | `enable_sshd.ps1` | Installs and enables the Windows OpenSSH Server. |
 | `logcleaner.ps1` | Removes old task logs. |
 | `achangeo365pwd.py` | Runs the password script remotely over SSH, using a known-hosts check. |
