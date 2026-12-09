@@ -78,7 +78,7 @@ If other jobs write to the same table (for example a scheduled job that sets ali
 | `deleteaduser.ps1` | Deletes AD users and their source records; supports `-WhatIf` and prompts for confirmation. Deletes only exact `sAMAccountName` matches inside the managed OU, refuses to run if AD is not readable, and deletes nothing when more than 100 removals are planned unless you pass `-ConfirmDeleteCount <total>`. |
 | `changeuseraliases_GraphApi.ps1` | Updates AD proxy addresses, UPNs, and Microsoft 365 UPNs from a SQL source. Validates aliases, checks that the alias is free in AD and in the cloud (users, secondary addresses, groups), and sets `AliasChanged` only when the alias in the source did not change during the run. Needs `Microsoft.Graph.Groups` for the group check (skipped with a warning if missing). |
 | `changepasswords.ps1` | Updates a Microsoft 365 user's password. Avoid passing passwords on a command line in production. |
-| `setlicense_GraphApi.ps1` | Assigns Microsoft 365 licenses to unlicensed member users. Configure the SKU IDs and location for your tenant. |
+| `setlicense_GraphApi.ps1` | Assigns Microsoft 365 licenses to unlicensed member users, skips service accounts, and retries while a new usage location propagates. Configure the SKU IDs and location for your tenant. |
 | `enable_sshd.ps1` | Installs and enables the Windows OpenSSH Server. |
 | `logcleaner.ps1` | Removes old task logs. |
 | `achangeo365pwd.py` | Runs the password script remotely over SSH, using a known-hosts check. Arguments are validated and passed through `-EncodedCommand`, so they cannot inject commands. |

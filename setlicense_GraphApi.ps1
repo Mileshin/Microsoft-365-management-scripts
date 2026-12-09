@@ -14,38 +14,76 @@ if ([string]::IsNullOrWhiteSpace($workerSkuId) -or [string]::IsNullOrWhiteSpace(
 $licenseSkuId_worker = [guid]::Parse($workerSkuId)
 $licenseSkuId_student = [guid]::Parse($studentSkuId)
 
+# Service accounts that must never get a license
+$excludedUpnPrefixes = @("Sync_", "ADToAADSyncServiceAccount", "MSOL_", "AAD_")
+
 # Login to MgGraph
 . "$PSScriptRoot\Connect-ToGraph.ps1"
 
-# Get users without licenses
-$unlicensedUsers = Get-MgUser -Filter "assignedLicenses/`$count eq 0 and userType eq 'Member'" -ConsistencyLevel eventual -CountVariable unlicensedUserCount -All
-
-# Assign licenses to unlicensed users
-foreach ($user in $unlicensedUsers) {
-    # Get user details to check the title
-    $userDetails = Get-MgUser -UserId $user.Id
-    
-	# Output user information
-    Write-Host "Processing user: $($userDetails.DisplayName) ($($userDetails.UserPrincipalName)) - Title: $($userDetails.JobTitle)"
-	$licensesToAssign = @()
-	$licensesToRemove = @() # Empty array for licenses to remove
-	
-	Write-Host "Setting UsageLocation to '$usageLocation' for: $($user.UserPrincipalName)"
-	Update-MgUser -UserId $user.Id -UsageLocation $usageLocation
-	
-    # Users with the configured job title receive both licenses; other users receive one.
-    if ($userDetails.jobTitle -eq $workerJobTitle) {
-        # Assign both licenses
-        Write-Host "Assigning both licenses to: $($userDetails.UserPrincipalName)"
-        $licensesToAssign += New-Object Microsoft.Graph.PowerShell.Models.MicrosoftGraphAssignedLicense -Property @{ SkuId = $licenseSkuId_worker }
-        $licensesToAssign += New-Object Microsoft.Graph.PowerShell.Models.MicrosoftGraphAssignedLicense -Property @{ SkuId = $licenseSkuId_student }
-    } else {
-        # Assign only one license
-        Write-Host "Assigning one license to: $($userDetails.UserPrincipalName)"
-        $licensesToAssign += New-Object Microsoft.Graph.PowerShell.Models.MicrosoftGraphAssignedLicense -Property @{ SkuId = $licenseSkuId_student }
-    }
-	
-	Set-MgUserLicense -UserId $user.Id -AddLicenses $licensesToAssign -RemoveLicenses $licensesToRemove
-    
+# Get unlicensed members (synced and cloud-only); JobTitle/UsageLocation are fetched in the same query
+try {
+	$unlicensedUsers = Get-MgUser `
+		-Filter "assignedLicenses/`$count eq 0 and userType eq 'Member'" `
+		-ConsistencyLevel eventual -CountVariable unlicensedUserCount -All `
+		-Property Id, DisplayName, UserPrincipalName, JobTitle, UsageLocation `
+		-ErrorAction Stop
+} catch {
+	# Close the log before exiting, otherwise the next run cannot append to it
+	Write-Warning "Failed to get users from Microsoft Graph: $($_.Exception.Message)"
+	Stop-Transcript
+	exit 1
 }
+
+Write-Host "Unlicensed users: $unlicensedUserCount"
+
+$ok = 0; $skipped = 0; $failed = 0
+
+foreach ($user in $unlicensedUsers) {
+	$upn = $user.UserPrincipalName
+
+	if ($excludedUpnPrefixes | Where-Object { $upn.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) }) {
+		Write-Host "Skip (service account): $upn"
+		$skipped++
+		continue
+	}
+
+	Write-Host "Processing user: $($user.DisplayName) ($upn) - Title: $($user.JobTitle)"
+
+	try {
+		# UsageLocation is required for license assignment; the API call is skipped when it is
+		# already set to the configured value
+		if ($user.UsageLocation -ne $usageLocation) {
+			Write-Host "  Setting UsageLocation to '$usageLocation'"
+			Update-MgUser -UserId $user.Id -UsageLocation $usageLocation -ErrorAction Stop
+		}
+
+		# Users with the configured job title receive both licenses; other users receive one.
+		$licensesToAssign = @(@{ SkuId = $licenseSkuId_student })
+		if ($user.JobTitle -eq $workerJobTitle) {
+			Write-Host "  Assigning both licenses"
+			$licensesToAssign += @{ SkuId = $licenseSkuId_worker }
+		} else {
+			Write-Host "  Assigning one license"
+		}
+
+		# A just-set UsageLocation is not visible to every Graph replica at once, so the license call
+		# may fail with "invalid usage location": wait and repeat (5, 10, 15 s)
+		for ($attempt = 1; ; $attempt++) {
+			try {
+				Set-MgUserLicense -UserId $user.Id -AddLicenses $licensesToAssign -RemoveLicenses @() -ErrorAction Stop | Out-Null
+				break
+			} catch {
+				if ($attempt -ge 4 -or $_.Exception.Message -notmatch 'usage location') { throw }
+				Write-Host "  UsageLocation not applied yet, retry in $(5 * $attempt) s"
+				Start-Sleep -Seconds (5 * $attempt)
+			}
+		}
+		$ok++
+	} catch {
+		Write-Warning "  Failed for ${upn}: $($_.Exception.Message)"
+		$failed++
+	}
+}
+
+Write-Host "Done. Licensed: $ok, skipped: $skipped, failed: $failed"
 Stop-Transcript
